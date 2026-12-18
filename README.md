@@ -65,6 +65,7 @@ Why another sync tool?
   `gc`, `sms` vs `mastersystem`, …). rommate ships a mapping for every platform both projects know, and reads your
   ROM directory from ES-DE's own settings. Cover art lands in ES-DE's media folder too.
 * **Saves follow you.** Emulator saves sync with RomM, with a choice whenever both sides changed.
+  RetroArch can also pick up Game Boy Advance `.srm` saves labeled `mgba` by clients such as Argosy.
 * **Made for a controller.** The TUI uses only D-pad, A/B/X/Y, L1/R1 and Start, so it works in Game Mode through
   Steam Input as well as in Desktop Mode.
 * **Nothing running in the background.** One small static binary (~11 MB) that only runs while you use it.

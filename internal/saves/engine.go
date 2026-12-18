@@ -155,6 +155,18 @@ func (e *Engine) Sync(ctx context.Context, games []Game, emit func(Event)) (Resu
 			emit(Event{Action: "error", RomID: g.RomID, Name: g.Name, Detail: err.Error()})
 			continue
 		}
+		// RetroArch can rewrite unchanged SRAM on exit. RomM may have no
+		// device history for a new server save ID and compare times alone.
+		// Don't let a touch outrank progress from another device.
+		if g.Platform == "gba" && s.Emulator == "retroarch" {
+			base, ok, err := e.Store.GetBaseline(e.key(en))
+			if err != nil {
+				return res, fmt.Errorf("reading save baseline: %w", err)
+			}
+			if ok && base.Hash == en.hash && base.SyncedAt.Before(en.mtime) {
+				en.mtime = base.SyncedAt
+			}
+		}
 		local[g.RomID] = en
 		req.Saves = append(req.Saves, romm.ClientSave{
 			RomID: g.RomID, FileName: s.FileName, Slot: Slot, Emulator: s.Emulator,
@@ -191,7 +203,7 @@ func (e *Engine) Sync(ctx context.Context, games []Game, emit func(Event)) (Resu
 				continue
 			}
 			// Saves from a different emulator may use another format.
-			if h := e.Handlers.For(g.Platform); op.Emulator != "" && op.Emulator != h.ID() {
+			if !compatibleDownload(g.Platform, e.Handlers.For(g.Platform).ID(), op) {
 				emit(Event{Action: "skipped", RomID: g.RomID, Name: g.Name,
 					Detail: "the server copy was made with " + op.Emulator})
 				continue
@@ -242,6 +254,16 @@ func (e *Engine) Sync(ctx context.Context, games []Game, emit func(Event)) (Resu
 		return res, fmt.Errorf("completing the sync session: %w", err)
 	}
 	return res, nil
+}
+
+// Argosy reports the core name even when RetroArch hosts it. Only
+// accept the shared GBA SRAM format across these two emulator IDs.
+func compatibleDownload(platform, local string, op romm.SyncOp) bool {
+	if op.Emulator == "" || op.Emulator == local {
+		return true
+	}
+	return platform == "gba" && local == "retroarch" && op.Emulator == "mgba" &&
+		strings.EqualFold(filepath.Ext(op.FileName), ".srm")
 }
 
 // prepare hashes a save (zipping folders) so it can be negotiated and uploaded.
