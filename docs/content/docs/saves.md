@@ -21,6 +21,10 @@ Saves are stored in RomM's shared `autosave` slot, the same one the RomM web pla
 **When it syncs:** in the TUI when it starts and before it quits (turn this off with
 [`auto_sync_saves = false`](../configuration)), with **Y** in the Saves tab, or with `rommate saves sync`.
 
+For Game Boy Advance, rommate accepts `.srm` saves that other clients such as Argosy label `mgba`.
+It keeps using `retroarch` for local tracking and uploads. If RetroArch rewrites the same save on exit,
+rommate caps the timestamp it reports at the last sync time so a newer server save can still download.
+
 ## Supported emulators
 
 rommate finds the saves on its own for native, Flatpak and AppImage installs, and for EmuDeck and RetroDECK setups. It

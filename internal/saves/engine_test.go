@@ -232,3 +232,86 @@ func TestResolveConflict(t *testing.T) {
 		t.Error("resolving a game without a conflict should fail")
 	}
 }
+
+func TestSyncRetroArchGBAMGBA(t *testing.T) {
+	f := &fakeRomM{uploads: map[int]string{}, content: map[int]string{42: "from mGBA"}, confirmed: map[int]string{}}
+	e, dir := newTestEngine(t, f)
+	cfg := filepath.Join(dir, "retroarch.cfg")
+	if err := os.WriteFile(cfg, []byte("savefiles_in_content_dir = \"true\"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	e.Handlers = oneRegistry{&retroArch{cfg: cfg}}
+	g := Game{RomID: 1, Platform: "gba", Path: filepath.Join(dir, "game.gba")}
+	path := filepath.Join(dir, "game.srm")
+	synced := time.Unix(1700000000, 0)
+	touched := synced.Add(time.Hour)
+	write := func(data string) {
+		t.Helper()
+		if err := os.WriteFile(path, []byte(data), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chtimes(path, touched, touched); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("old save")
+	hash, err := Hash(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	key := state.SaveKey{RomID: 1, Slot: Slot, Emulator: "retroarch"}
+	if err := e.Store.PutBaseline(state.Baseline{SaveKey: key, Hash: hash, SyncedAt: synced}); err != nil {
+		t.Fatal(err)
+	}
+	serverTime := synced.Add(time.Minute)
+	f.plan = func(req romm.NegotiateRequest) []romm.SyncOp {
+		if len(req.Saves) != 1 || !req.Saves[0].UpdatedAt.Equal(synced) {
+			t.Errorf("unchanged save reported as modified: %+v", req.Saves)
+		}
+		return []romm.SyncOp{{Action: "download", RomID: 1, Slot: Slot, Emulator: "mgba", FileName: "game [timestamp].srm", SaveID: intp(42), ServerUpdatedAt: &serverTime}}
+	}
+	res, err := e.Sync(t.Context(), []Game{g}, func(Event) {})
+	if err != nil || res.Downloaded != 1 {
+		t.Fatalf("download: %+v, %v", res, err)
+	}
+	if b, err := os.ReadFile(path); err != nil || string(b) != "from mGBA" {
+		t.Fatalf("local save: %q, %v", b, err)
+	}
+	base, ok, err := e.Store.GetBaseline(key)
+	if err != nil || !ok || base.Hash != f.confirmed[42] || base.Hash == "" {
+		t.Fatalf("download baseline: %+v, %v", base, err)
+	}
+
+	write("new progress")
+	f.plan = func(req romm.NegotiateRequest) []romm.SyncOp {
+		if len(req.Saves) != 1 || !req.Saves[0].UpdatedAt.Equal(touched) || req.Saves[0].Emulator != "retroarch" {
+			t.Errorf("modified save: %+v", req.Saves)
+		}
+		return []romm.SyncOp{{Action: "upload", RomID: 1, Slot: Slot}}
+	}
+	res, err = e.Sync(t.Context(), []Game{g}, func(Event) {})
+	if err != nil || res.Uploaded != 1 || f.uploads[1] != "new progress" {
+		t.Fatalf("upload: %+v, %v", res, err)
+	}
+}
+
+func TestCompatibleDownload(t *testing.T) {
+	for _, tc := range []struct {
+		platform, local, remote, file string
+		want                          bool
+	}{
+		{"gba", "retroarch", "mgba", "game.SRM", true},
+		{"gba", "retroarch", "mgba", "game.state", false},
+		{"gba", "retroarch", "mgba", "game.zip", false},
+		{"gba", "retroarch", "mgba", "", false},
+		{"gb", "retroarch", "mgba", "game.srm", false},
+		{"gba", "retroarch", "other", "game.srm", false},
+		{"gba", "other", "mgba", "game.srm", false},
+		{"gba", "retroarch", "", "", true},
+		{"gba", "retroarch", "retroarch", "", true},
+	} {
+		if got := compatibleDownload(tc.platform, tc.local, romm.SyncOp{Emulator: tc.remote, FileName: tc.file}); got != tc.want {
+			t.Errorf("compatibleDownload(%+v) = %v", tc, got)
+		}
+	}
+}
